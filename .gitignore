@@ -1,0 +1,4 @@
+# Données personnelles : ne jamais publier
+IMPORT/
+*.json
+!manifest.webmanifest
