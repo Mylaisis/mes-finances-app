@@ -227,6 +227,11 @@ details summary{cursor:pointer;font-weight:600;min-height:40px;display:flex;alig
     <label>Mots-clés<input id="kwInt" placeholder="ex. livret, nom du titulaire"></label><button class="btn" id="kwSave">Enregistrer</button>
   </div>
   <div class="card">
+    <h3>Salaire de fin de mois</h3>
+    <p class="small mut" style="margin-top:0">Un salaire reçu à partir de ce jour du mois est compté sur le mois suivant (ex. salaire du 25 novembre → décembre). Ne concerne pas CNETP ni « Autre revenu ». Le solde du compte, lui, reste à la vraie date. Mets 0 pour désactiver.</p>
+    <div class="row" style="align-items:end"><label>À partir du jour<input type="number" id="salShift" min="0" max="31" step="1" inputmode="numeric"></label><button class="btn" id="salSave" style="flex:0 0 auto;margin-bottom:10px">Enregistrer</button></div>
+  </div>
+  <div class="card">
     <h3>Rappel hebdomadaire</h3>
     <p class="small mut" style="margin-top:0">Chaque semaine, à partir du jour et de l'heure choisis, l'app affiche un bandeau tant que tu n'as pas mis à jour tes données (solde, relevé, Kraken, assurance vie). Pour une vraie notification sur le Pixel, ajoute aussi ce rappel à ton agenda :</p>
     <label>Jour et heure<div class="row"><select id="remDay"><option value="MO">Lundi</option><option value="TU">Mardi</option><option value="WE">Mercredi</option><option value="TH">Jeudi</option><option value="FR" selected>Vendredi</option><option value="SA">Samedi</option><option value="SU">Dimanche</option></select><input type="time" id="remTime" value="16:30"></div></label>
@@ -330,6 +335,10 @@ const eur0=n=>eur(n,0);
 const uid=()=>Math.random().toString(36).slice(2,9)+Date.now().toString(36).slice(-5);
 const ymLabel=ym=>{const[y,m]=ym.split('-').map(Number);const s=MOIS[m-1]+' '+y;return s[0].toUpperCase()+s.slice(1)};
 const shiftYM=(ym,k)=>{let[y,m]=ym.split('-').map(Number);m+=k;while(m<1){m+=12;y--}while(m>12){m-=12;y++}return `${y}-${pad(m)}`};
+// salaire de fin de mois (Eiffage / Salaire reçu à partir du jour J) : compté sur le mois suivant
+const salDay=()=>{const v=(typeof D!=='undefined'&&D&&D.salShift!=null)?+D.salShift:20;return v>0&&v<=31?v:0};
+const isSalShift=t=>{const j=salDay();return !!(j&&t.type==='rev'&&t.cat==='salaire'&&t.sub!=='CNETP'&&t.sub!=='Autre revenu'&&t.date&&+t.date.slice(8,10)>=j)};
+const ymOf=t=>!t.date?'':isSalShift(t)?shiftYM(t.date.slice(0,7),1):t.date.slice(0,7);
 const daysIn=ym=>{const[y,m]=ym.split('-').map(Number);return new Date(y,m,0).getDate()};
 const frDate=s=>{if(!s)return'';const d=new Date(s+'T12:00');return d.toLocaleDateString('fr-FR',{weekday:'short',day:'numeric',month:'short'})};
 const daysSince=s=>s?Math.floor((Date.now()-new Date(s).getTime())/864e5):Infinity;
@@ -360,7 +369,7 @@ function recDueDates(r,ym){ // échéances d'un récurrent dans le mois ym
   return[`${ym}-${pad(Math.min(+r.day||1,daysIn(ym)))}`];
 }
 function monthStats(ym){
-  const tx=TXA().filter(t=>t.date&&t.date.startsWith(ym));
+  const tx=TXA().filter(t=>t.date&&ymOf(t)===ym);
   const by={};catList().forEach(c=>by[c.id]={tot:0,subs:{},items:[]});
   let dep=0,rev=0;
   for(const t of tx){if(t.tr)continue;const c=by[t.cat]?t.cat:(t.type==='rev'?REVID():OTH());
@@ -479,7 +488,7 @@ $('mPrev').onclick=()=>{viewYM=shiftYM(viewYM,-1);renderHome()};
 $('mNext').onclick=()=>{viewYM=shiftYM(viewYM,1);renderHome()};
 $('bars').onclick=e=>{const b=e.target.closest('.bar');if(b)showCat(b.dataset.cat)};
 function opLi(t){const c=CAT[t.cat]||CAT.autres;const rev=t.type==='rev';
-  return `<li data-id="${t.id}"><span class="dot" style="background:${c.c}"></span><span class="txt"><div>${esc(t.dest||t.label||c.n)}</div><div class="small mut">${esc([frDate(t.date),t.sub,t.pay==='edenred'?'💳 Edenred':'',t.tr?'↔ non compté':'',t.dest&&t.label?t.label:''].filter(Boolean).join(' · '))}</div></span><span class="amt ${rev?'pos':''}">${rev?'+':'−'}${eur(t.amt)}</span></li>`}
+  return `<li data-id="${t.id}"><span class="dot" style="background:${c.c}"></span><span class="txt"><div>${esc(t.dest||t.label||c.n)}</div><div class="small mut">${esc([frDate(t.date),t.sub,t.pay==='edenred'?'💳 Edenred':'',t.tr?'↔ non compté':'',isSalShift(t)?'📅 compté en '+ymLabel(ymOf(t)):'',t.dest&&t.label?t.label:''].filter(Boolean).join(' · '))}</div></span><span class="amt ${rev?'pos':''}">${rev?'+':'−'}${eur(t.amt)}</span></li>`}
 function showCat(id){
   const st=monthStats(viewYM);let h;
   if(id==='_fut'){
@@ -499,7 +508,7 @@ function catYearChart(id){
   const vals=months.map(ym=>ym>cur?null:monthStats(ym).by[id].tot);
   const done=vals.filter(v=>v!=null),tot=done.reduce((a,v)=>a+v,0),avg=done.length?tot/done.length:0;
   const py=String(+y-1),prev=[...Array(12)].map((_,i)=>monthStats(`${py}-${pad(i+1)}`).by[id].tot).reduce((a,v)=>a+v,0);
-  $('catYear').innerHTML=`<div class="small mut">${c.rev?'Total reçu':'Total dépensé'} en ${y}${y===cur.slice(0,4)?' (depuis janvier)':''}</div><div style="font-size:26px;font-weight:700;font-variant-numeric:tabular-nums">${eur0(tot)}</div><div class="small mut">Moyenne ${eur0(avg)} / mois${prev>0?` · ${py} : ${eur0(prev)}${new Set(TXA().filter(t=>t.date.startsWith(py)).map(t=>t.date.slice(5,7))).size<12?' (données partielles)':''}`:''}</div>`;
+  $('catYear').innerHTML=`<div class="small mut">${c.rev?'Total reçu':'Total dépensé'} en ${y}${y===cur.slice(0,4)?' (depuis janvier)':''}</div><div style="font-size:26px;font-weight:700;font-variant-numeric:tabular-nums">${eur0(tot)}</div><div class="small mut">Moyenne ${eur0(avg)} / mois${prev>0?` · ${py} : ${eur0(prev)}${new Set(TXA().filter(t=>ymOf(t).startsWith(py)).map(t=>ymOf(t).slice(5,7))).size<12?' (données partielles)':''}`:''}</div>`;
   const W=Math.max(280,$('catChart').clientWidth||480),H=170,L=40,B=20,T=8,pw=W-L-4,ph=H-B-T,max=niceMax(Math.max(1,...done)),nd=nDiv(max),bw=pw/12,yy=v=>T+ph-v/max*ph;
   let g='';for(let i=0;i<=nd;i++){const v=max*i/nd;g+=`<line class="grid" x1="${L}" x2="${W-4}" y1="${yy(v)}" y2="${yy(v)}"/><text x="${L-5}" y="${yy(v)+4}" text-anchor="end">${kfmt(v)}</text>`}
   if(avg>0)g+=`<line x1="${L}" x2="${W-4}" y1="${yy(avg)}" y2="${yy(avg)}" stroke="var(--mut)" stroke-width="1.5" stroke-dasharray="4 4"/>`;
@@ -532,7 +541,7 @@ function renderDetail(){
 }
 function renderOps(){
   const ym=$('fMonth').value,cat=$('fCat').value,q=$('fQ').value.trim().toLowerCase();
-  let l=TXA().filter(t=>(!ym||t.date.startsWith(ym))&&(!cat||(cat==='_rev'?t.type==='rev':t.cat===cat))&&(!q||(t.label+' '+(t.dest||'')).toLowerCase().includes(q)));
+  let l=TXA().filter(t=>(!ym||ymOf(t)===ym)&&(!cat||(cat==='_rev'?t.type==='rev':t.cat===cat))&&(!q||(t.label+' '+(t.dest||'')).toLowerCase().includes(q)));
   l.sort((a,b)=>b.date.localeCompare(a.date)||(b.ts||0)-(a.ts||0));
   const dep=l.filter(t=>!t.tr&&t.type!=='rev').reduce((s,t)=>s+(+t.amt),0),rev=l.filter(t=>!t.tr&&t.type==='rev').reduce((s,t)=>s+(+t.amt),0);
   $('fSum').innerHTML=`${l.length} opération(s) · dépenses <b class="neg">${eur(dep)}</b> · entrées <b class="pos">${eur(rev)}</b>`;
@@ -768,7 +777,7 @@ $('csvFile').onchange=async e=>{
 
 /* ================= Réglages : sauvegarde ================= */
 function budTotal(){$('budTot').innerHTML='Total budgété : <b>'+eur0([...document.querySelectorAll('#budRows input')].reduce((a,i)=>a+(+i.value||0),0))+'</b> / mois'}
-function renderSet(){$('kwInt').value=(D.kwInternal||[]).join(', ');$('remDay').value=(D.remind||{}).day||'FR';$('remTime').value=(D.remind||{}).time||'16:30';$('pinState').textContent=pinGet()?'Code PIN activé sur cet appareil.':'Aucun code PIN sur cet appareil.';$('pinOff').hidden=!pinGet();$('budRows').innerHTML=[...CATS,...CATS_C].filter(c=>!c.rev).map(c=>`<label>${CATS_C.includes(c)?'Commun · ':''}${c.n}<input type="number" min="0" step="1" inputmode="decimal" data-c="${c.id}" value="${(D.budgets||{})[c.id]||''}" placeholder="—"></label>`).join('');budTotal();const g=ghConf();$('ghOwner').value=g.owner||'';$('ghRepo').value=g.repo||'';$('ghToken').value=g.token||'';
+function renderSet(){$('salShift').value=salDay();$('kwInt').value=(D.kwInternal||[]).join(', ');$('remDay').value=(D.remind||{}).day||'FR';$('remTime').value=(D.remind||{}).time||'16:30';$('pinState').textContent=pinGet()?'Code PIN activé sur cet appareil.':'Aucun code PIN sur cet appareil.';$('pinOff').hidden=!pinGet();$('budRows').innerHTML=[...CATS,...CATS_C].filter(c=>!c.rev).map(c=>`<label>${CATS_C.includes(c)?'Commun · ':''}${c.n}<input type="number" min="0" step="1" inputmode="decimal" data-c="${c.id}" value="${(D.budgets||{})[c.id]||''}" placeholder="—"></label>`).join('');budTotal();const g=ghConf();$('ghOwner').value=g.owner||'';$('ghRepo').value=g.repo||'';$('ghToken').value=g.token||'';
   const lb=localStorage.getItem(LS_BK);$('lastBackup').textContent=lb?'Dernière sauvegarde téléchargée le '+new Date(lb).toLocaleString('fr-FR'):'Aucune sauvegarde téléchargée pour l\'instant.'}
 function download(name,content,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([content],{type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500)}
 $('expJson').onclick=()=>{download(`mes-finances-sauvegarde-${today()}.json`,JSON.stringify(D,null,1),'application/json');localStorage.setItem(LS_BK,new Date().toISOString());renderSet()};
@@ -780,6 +789,7 @@ $('impJson').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const
 $('wipeBtn').onclick=()=>{if(!confirm('Effacer TOUTES les données de cet appareil ? (pense à télécharger une sauvegarde avant)'))return;D=blank();localStorage.removeItem(LS);persist();toast('Données effacées')};
 $('demoBtn').onclick=()=>{if(D.tx.length&&!confirm('Ajouter des données d\'exemple à tes données ?'))return;demo();persist();go('home')};
 $('kwSave').onclick=()=>{D.kwInternal=$('kwInt').value.split(',').map(x=>x.trim()).filter(Boolean);persist({silent:true});toast('Mots-clés enregistrés')};
+$('salSave').onclick=()=>{const v=Math.max(0,Math.min(31,Math.round(+$('salShift').value||0)));D.salShift=v;persist({silent:true});toast(v?`Salaires reçus à partir du ${v} comptés le mois suivant`:'Décalage des salaires désactivé');render()};
 $('remDay').onchange=$('remTime').onchange=()=>{D.remind={day:$('remDay').value,time:$('remTime').value||'16:30'};persist({silent:true});toast('Rappel enregistré')};
 $('icsDl').onclick=()=>{const t=$('remTime').value.replace(':','')||'1630';const d=new Date();d.setDate(d.getDate()+((DAYS[$('remDay').value]-d.getDay()+7)%7));const ds=isoD(d).replace(/-/g,'');
   const ics=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//MesFinances//FR','BEGIN:VEVENT','UID:mesfinances-rappel@local','DTSTAMP:'+ds+'T000000Z',`DTSTART:${ds}T${t}00`,`RRULE:FREQ=WEEKLY;BYDAY=${$('remDay').value}`,'SUMMARY:Mes Finances : mise à jour hebdo','DESCRIPTION:Saisir le solde CA\\, importer le relevé CSV\\, mettre à jour Ledger / Kraken / assurance vie.','BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:Mise à jour Mes Finances','TRIGGER:PT0M','END:VALARM','END:VEVENT','END:VCALENDAR'].join('\r\n');
